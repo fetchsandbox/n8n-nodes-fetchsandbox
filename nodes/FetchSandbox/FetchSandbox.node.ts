@@ -74,7 +74,7 @@ export class FetchSandbox implements INodeType {
 			{
 				displayName: 'Test Workflow', name: 'workflowId', type: 'workflowSelector',
 				default: { __rl: true, mode: 'id', value: '' }, required: true,
-				description: 'Select a disposable test workflow or enter its ID. For Connect, first prepare the test connection',
+				description: 'Select a disposable test workflow or enter its ID. For Connect, first prepare the test connection.',
 				displayOptions: { show: { operation: ['checkWorkflow', 'connectWorkflow', 'planWorkflowReplay', 'prepareWorkflowReplay'] } },
 			},
 			{

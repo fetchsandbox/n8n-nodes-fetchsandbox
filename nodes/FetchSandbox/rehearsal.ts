@@ -143,7 +143,7 @@ export async function runLeadIntakeRehearsal(
 				try {
 					await sleep(waitingPollIntervalMs, cancelSignal);
 				} catch {
-					throw new RehearsalError('The FetchSandbox rehearsal was cancelled');
+					throw new NodeOperationError(node, 'The FetchSandbox rehearsal was cancelled');
 				}
 			}
 		} else {

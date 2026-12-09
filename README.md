@@ -53,6 +53,14 @@ and has not been tested with this package.
 
 ## Configurable replay candidate
 
+Use **Check Connection** to see the effect IDs this workflow can verify. In
+**Plan Default Checks**, choose **All Configured Effects** or **One Configured
+Effect** and enter its ID. FetchSandbox proposes a baseline and a duplicate
+delivery check using the expected counts on the connection. A focused plan
+lists the configured effects outside the run. Use **Plan My Workflow** to
+describe a rule in plain English. Both paths use the same review and execution
+steps. The default planner requires a FetchSandbox backend with preset support.
+
 The candidate also exposes **Plan My Workflow**, **Read Rehearsal Job**,
 **Configure Reviewed Check**, and **Run Configured Check**. These use the account
 credential stored by n8n and the existing application-verification API.

@@ -87,6 +87,13 @@ export async function runReplayOperation(
 		const result = await request('GET', 'jobs/' + job);
 		return { ...result, job_id: job };
 	}
+	if (operation === 'planDefaultReplay') {
+		const workflow = identity(input.workflow_id, /^[a-zA-Z0-9_-]{1,100}$/, 'selected n8n workflow');
+		const selection = input.effect_id === undefined ? {} : {
+			effect_id: identity(input.effect_id, /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/, 'configured effect ID'),
+		};
+		return request('POST', 'n8n/workflows/' + workflow + '/plan', { default_checks: selection });
+	}
 	if (operation === 'planWorkflowReplay') {
 		if (!invariant.trim() || Buffer.byteLength(invariant) > 1200) {
 			throw new RehearsalError('Enter one invariant up to 1,200 bytes');

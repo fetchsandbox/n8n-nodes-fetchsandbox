@@ -52,6 +52,31 @@ test('plans from the editor workflow selector and from an imported plain ID', as
   }
 });
 
+test('plans default checks for all effects or one selected effect', async () => {
+  for (const scope of ['all', 'effect']) {
+    const calls = [];
+    await new FetchSandbox().execute.call({
+      getNodeParameter: (name) => ({
+        operation: 'planDefaultReplay', workflowId: { value: 'lead-intake' },
+        rehearsalScope: scope, effectId: 'deal',
+      })[name],
+      getNode: () => node,
+      getInputData: () => [{ json: { effect_id: 'ignored' } }],
+      getExecutionCancelSignal: () => undefined,
+      helpers: {
+        httpRequestWithAuthentication: async (credential, request) => {
+          calls.push({ credential, request });
+          return ok({ job_id });
+        },
+      },
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].credential, 'fetchSandboxApi');
+    assert.match(calls[0].request.url, /\/n8n\/workflows\/lead-intake\/plan$/);
+    assert.deepEqual(calls[0].request.body, { default_checks: scope === 'effect' ? { effect_id: 'deal' } : {} });
+  }
+});
+
 test('reads the exact job without starting a replacement', async () => {
   const calls = [];
   const send = async (request) => {

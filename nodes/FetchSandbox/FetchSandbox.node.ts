@@ -56,10 +56,12 @@ export class FetchSandbox implements INodeType {
 				options: [
 					{ name: 'Check Connection', value: 'checkWorkflow', action: 'Check test workflow connection' },
 					{ name: 'Connect', value: 'connectWorkflow', action: 'Connect test workflow' },
+					{ name: 'Plan Default Checks', value: 'planDefaultReplay', action: 'Plan default checks',
+						description: 'Plan a valid submission and duplicate delivery using configured effects' },
 					{ name: 'Plan My Workflow', value: 'planWorkflowReplay', action: 'Plan my workflow' },
 					{ name: 'Prepare Saved Rerun', value: 'prepareWorkflowReplay', action: 'Prepare saved rerun' },
 				],
-				default: 'planWorkflowReplay',
+				default: 'planDefaultReplay',
 			},
 			{
 				displayName: 'Operation', name: 'operation', type: 'options', noDataExpression: true,
@@ -75,12 +77,25 @@ export class FetchSandbox implements INodeType {
 				displayName: 'Test Workflow', name: 'workflowId', type: 'workflowSelector',
 				default: { __rl: true, mode: 'id', value: '' }, required: true,
 				description: 'Select a disposable test workflow or enter its ID. For Connect, first prepare the test connection.',
-				displayOptions: { show: { operation: ['checkWorkflow', 'connectWorkflow', 'planWorkflowReplay', 'prepareWorkflowReplay'] } },
+				displayOptions: { show: { operation: ['checkWorkflow', 'connectWorkflow', 'planDefaultReplay', 'planWorkflowReplay', 'prepareWorkflowReplay'] } },
 			},
 			{
 				displayName: 'Only select a disposable test workflow.',
 				name: 'connectNotice', type: 'notice', default: '',
 				displayOptions: { show: { operation: ['connectWorkflow'] } },
+			},
+			{
+				displayName: 'Scope', name: 'rehearsalScope', type: 'options', default: 'all',
+				options: [
+					{ name: 'All Configured Effects', value: 'all' },
+					{ name: 'One Configured Effect', value: 'effect' },
+				],
+				displayOptions: { show: { operation: ['planDefaultReplay'] } },
+			},
+			{
+				displayName: 'Effect ID', name: 'effectId', type: 'string', default: '', required: true,
+				description: 'ID of the effect as returned by Check Connection',
+				displayOptions: { show: { operation: ['planDefaultReplay'], rehearsalScope: ['effect'] } },
 			},
 			{
 				displayName: 'Invariant', name: 'invariant', type: 'string', default: '', required: true,
@@ -109,7 +124,7 @@ export class FetchSandbox implements INodeType {
 			const invariant = operation === 'planWorkflowReplay'
 				? this.getNodeParameter('invariant', 0) as string : '';
 			const reviewedVersion = operation === 'configureReplay' ? this.getNodeParameter('reviewedVersion', 0) as string : '';
-			const selectedWorkflow = ['checkWorkflow', 'connectWorkflow', 'planWorkflowReplay', 'prepareWorkflowReplay'].includes(operation);
+			const selectedWorkflow = ['checkWorkflow', 'connectWorkflow', 'planDefaultReplay', 'planWorkflowReplay', 'prepareWorkflowReplay'].includes(operation);
 			let input = items[0].json;
 			if (selectedWorkflow) {
 				const selection = this.getNodeParameter('workflowId', 0);
@@ -117,6 +132,9 @@ export class FetchSandbox implements INodeType {
 				const workflowId = selection && typeof selection === 'object' && 'value' in selection
 					? selection.value : selection;
 				input = { ...(operation === 'connectWorkflow' ? input : {}), workflow_id: workflowId };
+			}
+			if (operation === 'planDefaultReplay' && this.getNodeParameter('rehearsalScope', 0) === 'effect') {
+				input.effect_id = this.getNodeParameter('effectId', 0);
 			}
 			const result = await runReplayOperation(node, operation, input, invariant, reviewedVersion,
 				(options) => this.helpers.httpRequestWithAuthentication.call(this, 'fetchSandboxApi', options), signal);

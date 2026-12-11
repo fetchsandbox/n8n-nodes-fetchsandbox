@@ -11,10 +11,10 @@ You need an n8n installation with access to fetchsandbox.com. The action needs
 no FetchSandbox, HubSpot, or Slack account or credentials. Shared capacity may
 temporarily limit how many rehearsals can start.
 
-## Install the self-hosted beta
+## Install on self-hosted n8n
 
-Once the beta is available on npm, run `npm install n8n-nodes-fetchsandbox@beta`
-in the n8n user’s `~/.n8n/nodes` directory and restart n8n.
+Run `npm install n8n-nodes-fetchsandbox` in the n8n user’s `~/.n8n/nodes`
+directory and restart n8n.
 
 ## Build and install from source
 
@@ -34,7 +34,7 @@ can access. From the n8n user's data directory, install the package in the
 ```sh
 mkdir -p ~/.n8n/nodes
 cd ~/.n8n/nodes
-npm install /absolute/path/to/n8n-nodes-fetchsandbox-0.1.3.tgz
+npm install /absolute/path/to/n8n-nodes-fetchsandbox-0.1.5.tgz
 ```
 
 Restart n8n. Add a **Manual Trigger**, search for **FetchSandbox**, and select
@@ -48,10 +48,10 @@ error.
 
 This operation runs the fixed lead-intake rehearsal. Live HubSpot or Slack
 operations require their own integration path.
-This beta is for self-hosted n8n. n8n Cloud discovery requires n8n verification
-and has not been tested with this package.
+On n8n Cloud, use the node picker after this version clears n8n review
+and rolls out. The configurable workflow checks were qualified on self-hosted n8n.
 
-## Configurable replay candidate
+## Rehearse a configurable workflow
 
 Use **Check Connection** to see the effect IDs this workflow can verify. In
 **Plan Default Checks**, choose **All Configured Effects** or **One Configured
@@ -61,7 +61,7 @@ lists the configured effects outside the run. Use **Plan My Workflow** to
 describe a rule in plain English. Both paths use the same review and execution
 steps. The default planner requires a FetchSandbox backend with preset support.
 
-The candidate also exposes **Plan My Workflow**, **Read Rehearsal Job**,
+The node also exposes **Plan My Workflow**, **Read Rehearsal Job**,
 **Configure Reviewed Check**, and **Run Configured Check**. These use the account
 credential stored by n8n and the existing application-verification API.
 
@@ -137,7 +137,7 @@ The server checks the reviewed contract digest before configuring an attempt.
 Execution first checks readiness and returns a blocker when setup is incomplete.
 
 The fixed demo still runs without an account credential. The configurable
-candidate requires a backend that supports replay authoring. A reviewed version
+rehearsal requires a backend that supports replay authoring. A reviewed version
 is saved in the FetchSandbox account for the same test target. Use **Prepare Saved
 Rerun** and configure the saved version to reuse the contract without planning.
 A changed connection requires a fresh review.

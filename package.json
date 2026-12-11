@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-fetchsandbox",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Run FetchSandbox workflow rehearsals from n8n",
   "license": "MIT",
   "homepage": "https://fetchsandbox.com",
@@ -46,7 +46,6 @@
     "url": "https://github.com/fetchsandbox/n8n-nodes-fetchsandbox/issues"
   },
   "publishConfig": {
-    "access": "public",
-    "tag": "beta"
+    "access": "public"
   }
 }

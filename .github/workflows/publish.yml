@@ -34,6 +34,11 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm test
+      - name: Scan the built package with the n8n community scanner
+        run: |
+          scan_output="${RUNNER_TEMP}/n8n-community-scan.json"
+          npx --yes @n8n/scan-community-package@1.7.1 . --output "$scan_output"
+          jq -e '.status == "passed" and (.warnings | length == 0)' "$scan_output"
       - name: Pack the validated package
         run: |
           mkdir -p "${RUNNER_TEMP}/n8n-beta"

@@ -53,6 +53,9 @@ test('plans from the editor workflow selector and from an imported plain ID', as
 });
 
 test('plans default checks for all effects or one selected effect', async () => {
+  const scopeField = new FetchSandbox().description.properties.find(({ name }) => name === 'rehearsalScope');
+  assert.equal(scopeField?.required, true);
+  assert.equal(scopeField.default, 'all');
   for (const scope of ['all', 'effect']) {
     const calls = [];
     await new FetchSandbox().execute.call({

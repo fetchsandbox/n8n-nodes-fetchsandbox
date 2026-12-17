@@ -85,7 +85,7 @@ export class FetchSandbox implements INodeType {
 				displayOptions: { show: { operation: ['connectWorkflow'] } },
 			},
 			{
-				displayName: 'Scope', name: 'rehearsalScope', type: 'options', default: 'all',
+				displayName: 'Scope', name: 'rehearsalScope', type: 'options', default: 'all', required: true,
 				options: [
 					{ name: 'All Configured Effects', value: 'all' },
 					{ name: 'One Configured Effect', value: 'effect' },

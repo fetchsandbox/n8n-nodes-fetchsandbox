@@ -168,3 +168,9 @@ Reconnect, then describe one rule and review the proposed check:
 
 These scenarios use the connected HubSpot twin. Slack and other configured
 effects are checked separately against the selected workflow's binding.
+
+### Run a saved check from Evaluations
+
+After connecting a disposable workflow and approving its duplicate-delivery contract, add **Test Workflow → Run Saved Check** after n8n's Evaluation Trigger. Select the test workflow and enter the approved contract version once. The operation runs the saved input and rule, manages the rehearsal job internally, and returns the receipt URL, duplicate rule status, and measured provider counts. Connect its output to **Set Outputs** and use `score` in **Set Metrics** for measured cases. A score of `1` means the rule held, and `0` means it was violated. A setup failure or unmeasured check has no business score.
+
+The disposable webhook and its observation route must already support the isolated run's twin binding. The operation checks readiness before starting the rehearsal. It does not change provider credentials or publish the selected workflow.

@@ -1,7 +1,11 @@
-import { NodeOperationError, type IDataObject, type IHttpRequestOptions, type INode } from 'n8n-workflow';
+import { NodeOperationError, sleep, type IDataObject, type IHttpRequestOptions, type INode } from 'n8n-workflow';
 import { RehearsalError } from './rehearsal';
 
-const endpoint = 'https://fetchsandbox.com/api/mcp/';
+const origin = 'https://fetchsandbox.com';
+const api = origin + '/api/';
+const savedRunTimeoutMs = 90_000;
+const jobPollIntervalMs = 1_000;
+const waitingStatuses = new Set(['running', 'queued', 'pending']);
 type Transport = (options: IHttpRequestOptions) => Promise<unknown>;
 
 function record(value: unknown): IDataObject {
@@ -14,6 +18,44 @@ function record(value: unknown): IDataObject {
 function identity(value: unknown, pattern: RegExp, label: string): string {
 	if (typeof value !== 'string' || !pattern.test(value)) throw new RehearsalError(`Missing or invalid ${label}`);
 	return value;
+}
+
+function savedCheckOutput(snapshot: IDataObject, receiptUrl: string, runId: string, sandboxId: string): IDataObject {
+	const receipt = record(record(snapshot.workflow_result).receipt_verification);
+	if (snapshot.flow_run_id !== runId || snapshot.sandbox_id !== sandboxId ||
+		receipt.scope !== 'application_workflow_v1' || !Array.isArray(receipt.checks)) {
+		throw new RehearsalError('The receipt does not match this rehearsal');
+	}
+	const matches = receipt.checks.map(record).filter((check) => check.id === 'duplicate_delivery');
+	if (matches.length !== 1) {
+		throw new RehearsalError('The saved receipt has no unique duplicate-delivery check');
+	}
+	const check = matches[0];
+	if (check.status === 'unmeasured') {
+		return { receipt_url: receiptUrl, rule_status: 'could_not_verify' };
+	}
+	if (!['held', 'violated'].includes(String(check.status)) || !Array.isArray(check.provider_counts)) {
+		throw new RehearsalError('The saved receipt has no measured outcome for this check');
+	}
+	const effects = check.provider_counts.map(record).map((count) => {
+		const { provider, collection, expected, actual } = count;
+		if (typeof provider !== 'string' || typeof collection !== 'string' ||
+			typeof expected !== 'number' || !Number.isSafeInteger(expected) || expected < 0 ||
+			typeof actual !== 'number' || !Number.isSafeInteger(actual) || actual < 0) {
+			throw new RehearsalError('The saved receipt contains invalid provider counts');
+		}
+		return { provider, collection, expected, actual };
+	});
+	if (!effects.length || (check.status === 'held' && effects.some(({ expected, actual }) => expected !== actual))) {
+		throw new RehearsalError('The saved receipt does not establish the provider counts for this check');
+	}
+	return {
+		receipt_url: receiptUrl,
+		rule_status: check.status === 'held' ? 'passed' : 'failed',
+		score: check.status === 'held' ? 1 : 0,
+		effects,
+		...(effects.length === 1 ? { expected_count: effects[0].expected, observed_count: effects[0].actual } : {}),
+	};
 }
 
 function connectionBinding(input: IDataObject, workflowId: string): IDataObject {
@@ -43,11 +85,14 @@ export async function runReplayOperation(
 	operation: string, input: IDataObject, invariant: string, reviewedVersion: string,
 	send: Transport, signal?: AbortSignal,
 ): Promise<IDataObject> {
-	const call = async (method: 'GET' | 'POST' | 'PUT', path: string, body?: IDataObject) => {
+	const deadline = operation === 'runSavedReplay' ? Date.now() + savedRunTimeoutMs : undefined;
+	const call = async (method: 'GET' | 'POST' | 'PUT', path: string, body?: IDataObject, snapshot = false) => {
 		if (signal?.aborted) throw new RehearsalError('The FetchSandbox operation was cancelled');
+		const remaining = deadline === undefined ? 15_000 : deadline - Date.now();
+		if (remaining <= 0) throw new RehearsalError('The saved rehearsal did not finish within the evaluation time limit');
 		try {
-			const response = record(await send({ url: endpoint + path, method, body, json: true,
-				timeout: 15_000, abortSignal: signal, maxResponseBodyBytes: 512 * 1024, disableFollowRedirect: true,
+			const response = record(await send({ url: api + (snapshot ? '' : 'mcp/') + path, method, body, json: true,
+				timeout: Math.min(remaining, 15_000), abortSignal: signal, maxResponseBodyBytes: 512 * 1024, disableFollowRedirect: true,
 				returnFullResponse: true, ignoreHttpStatusErrors: true }));
 			return response;
 		} catch {
@@ -56,8 +101,8 @@ export async function runReplayOperation(
 				: 'Could not confirm the FetchSandbox operation. Check the existing session before submitting again.');
 		}
 	};
-	const request = async (method: 'GET' | 'POST' | 'PUT', path: string, body?: IDataObject) => {
-		const response = await call(method, path, body);
+	const request = async (method: 'GET' | 'POST' | 'PUT', path: string, body?: IDataObject, snapshot = false) => {
+		const response = await call(method, path, body, snapshot);
 		const code = response.statusCode;
 		if (code === 404 && path.startsWith('n8n/workflows/')) {
 			throw new RehearsalError('Connect an isolated test version of the selected workflow first');
@@ -74,6 +119,50 @@ export async function runReplayOperation(
 		}
 		return record(response.body);
 	};
+	if (operation === 'runSavedReplay') {
+		const workflow = identity(input.workflow_id, /^[a-zA-Z0-9_-]{1,100}$/, 'selected n8n workflow');
+		const digest = identity(reviewedVersion, /^[a-f0-9]{64}$/, 'reviewed contract digest');
+		const prepared = await request('POST', 'n8n/workflows/' + workflow + '/prepare');
+		const session = identity(prepared.session_id, /^vs_[a-f0-9]{12}$/, 'prepared test session');
+		const configured = await request('POST', 'validate_integration', {
+			session_id: session, suite: 'application_workflow_v1', approved_contract_digest: digest,
+		});
+		const run = identity(configured.run_id, /^vr_[a-f0-9]{32}$/, 'configured run ID');
+		if (configured.contract_digest !== digest || configured.session_id !== session) {
+			throw new RehearsalError('The configured rehearsal differs from the reviewed check');
+		}
+		if (!Array.isArray(configured.required_checks) || !configured.required_checks.includes('duplicate_delivery')) {
+			throw new RehearsalError('Select an approved contract that includes a duplicate-delivery check');
+		}
+		const exact = { session_id: session, run_id: run };
+		const readiness = await request('POST', 'validate_integration', { ...exact, preflight: true });
+		if (readiness.ready !== true) {
+			return { rule_status: 'could_not_verify', reason: 'The disposable workflow or its twin did not pass preflight' };
+		}
+		const started = await request('POST', 'validate_integration', { ...exact, execute: true, async_job: true });
+		const jobId = identity(started.job_id, /^[a-f0-9]{32}$/, 'rehearsal job');
+		let job = await request('GET', 'jobs/' + jobId);
+		while (waitingStatuses.has(String(job.status))) {
+			if (deadline === undefined || Date.now() + jobPollIntervalMs >= deadline) {
+				throw new RehearsalError('The saved rehearsal did not finish within the evaluation time limit');
+			}
+			try {
+				await sleep(jobPollIntervalMs, signal);
+			} catch {
+				throw new RehearsalError('The FetchSandbox operation was cancelled');
+			}
+			job = await request('GET', 'jobs/' + jobId);
+		}
+		if (job.status !== 'done') throw new RehearsalError('The saved rehearsal ended without a completed job');
+		const result = record(job.result);
+		const receipt = identity(result.receipt_url,
+			/^(?:https:\/\/fetchsandbox\.com)?\/runs\/[a-f0-9]+\?flow=vr_[a-f0-9]{32}$/, 'durable FetchSandbox receipt');
+		const url = new URL(receipt, origin);
+		if (url.searchParams.get('flow') !== run) throw new RehearsalError('The receipt does not match this rehearsal');
+		const sandbox = url.pathname.split('/')[2];
+		const snapshot = await request('GET', 'snapshots/' + sandbox + '/' + run + '?summary=true', undefined, true);
+		return savedCheckOutput(snapshot, url.href, run, sandbox);
+	}
 	if (operation === 'checkWorkflow' || operation === 'connectWorkflow' || operation === 'prepareWorkflowReplay') {
 		const workflow = identity(input.workflow_id, /^[a-zA-Z0-9_-]{1,100}$/, 'selected n8n workflow');
 		const path = 'n8n/workflows/' + workflow;

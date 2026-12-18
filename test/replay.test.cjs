@@ -12,6 +12,86 @@ const job_id = 'b'.repeat(32);
 const contract_digest = 'c'.repeat(64);
 const ok = (body) => ({ statusCode: 200, body });
 
+const savedSession = 'vs_0123456789ab';
+const savedWorkflow = { workflow_id: 'zendesk-replay' };
+const configuredSaved = {
+  session_id: savedSession, run_id, contract_digest, required_checks: ['baseline', 'duplicate_delivery'],
+};
+const receiptPath = '/runs/123a?flow=' + run_id;
+const savedJob = { status: 'done', result: { receipt_url: receiptPath } };
+const savedSnapshot = (status, actual) => ({
+  sandbox_id: '123a',
+  flow_run_id: run_id,
+  workflow_result: { receipt_verification: {
+    scope: 'application_workflow_v1',
+    checks: [{ id: 'duplicate_delivery', status, provider_counts: [
+      { provider: 'zendesk', collection: 'tickets', expected: 1, actual },
+    ] }],
+  } },
+});
+
+function transport(responses, calls) {
+  return async (request) => {
+    calls.push(request);
+    assert.ok(responses.length, 'Unexpected FetchSandbox request');
+    return ok(responses.shift());
+  };
+}
+
+test('Run Saved Check emits independently observed counts and hides internal job IDs', async () => {
+  for (const [status, actual, score] of [['held', 1, 1], ['violated', 2, 0]]) {
+    const calls = [];
+    const send = transport([
+      { session_id: savedSession }, configuredSaved, { ready: true }, { job_id }, savedJob, savedSnapshot(status, actual),
+    ], calls);
+    const result = await new FetchSandbox().execute.call({
+      getNodeParameter: (name) => ({
+        operation: 'runSavedReplay', workflowId: { value: 'zendesk-replay' }, reviewedVersion: contract_digest,
+      })[name],
+      getNode: () => node,
+      getInputData: () => [{ json: { workflow_id: 'different-workflow', job_id: 'untrusted' } }],
+      getExecutionCancelSignal: () => undefined,
+      helpers: { httpRequestWithAuthentication: (_, request) => send(request) },
+    });
+    assert.deepEqual(result[0][0].json, {
+      receipt_url: 'https://fetchsandbox.com' + receiptPath,
+      rule_status: score ? 'passed' : 'failed', score,
+      expected_count: 1, observed_count: actual,
+      effects: [{ provider: 'zendesk', collection: 'tickets', expected: 1, actual }],
+    });
+    assert.deepEqual(calls.map(({ method, url }) => [method, new URL(url).pathname]), [
+      ['POST', '/api/mcp/n8n/workflows/zendesk-replay/prepare'],
+      ['POST', '/api/mcp/validate_integration'],
+      ['POST', '/api/mcp/validate_integration'],
+      ['POST', '/api/mcp/validate_integration'],
+      ['GET', '/api/mcp/jobs/' + job_id],
+      ['GET', '/api/snapshots/123a/' + run_id],
+    ]);
+    assert.deepEqual(calls[1].body, { session_id: savedSession, suite: 'application_workflow_v1', approved_contract_digest: contract_digest });
+  }
+});
+
+test('Run Saved Check stops at failed preflight without starting a job or awarding a score', async () => {
+  const calls = [];
+  const result = await runReplayOperation('runSavedReplay', savedWorkflow, '', contract_digest, transport([
+    { session_id: savedSession }, configuredSaved, { ready: false, blocker: 'credential_binding_not_published' },
+  ], calls));
+  assert.equal(result.rule_status, 'could_not_verify');
+  assert.equal('score' in result, false);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].body.preflight, true);
+});
+
+test('Run Saved Check reads the same waiting job and rejects a mismatched durable receipt', async () => {
+  const calls = [];
+  await assert.rejects(runReplayOperation('runSavedReplay', savedWorkflow, '', contract_digest, transport([
+    { session_id: savedSession }, configuredSaved, { ready: true }, { job_id }, { status: 'running' }, savedJob,
+    { ...savedSnapshot('held', 1), flow_run_id: 'vr_' + 'b'.repeat(32) },
+  ], calls)), /receipt does not match/);
+  assert.equal(calls.filter(({ body }) => body?.execute).length, 1);
+  assert.equal(calls[4].url, calls[5].url);
+});
+
 test('keeps a safe n8n error on the node when reading a job fails', async () => {
   await assert.rejects(new FetchSandbox().execute.call({
     getNodeParameter: () => 'readReplayJob',

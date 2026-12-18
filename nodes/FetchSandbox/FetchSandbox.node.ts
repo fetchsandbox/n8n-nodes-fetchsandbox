@@ -19,7 +19,7 @@ export class FetchSandbox implements INodeType {
 		// This action consumes capacity on the shared demo, so only workflow executions expose it.
 		usableAsTool: undefined,
 		subtitle: '={{ $parameter["operation"] === "runLeadIntake" ? "Run Lead Intake Rehearsal" : "Verify Workflow" }}',
-		description: 'Rehearse a HubSpot deal and Slack alert and get a FetchSandbox receipt',
+		description: 'Rehearse a test workflow and get a FetchSandbox receipt',
 		defaults: { name: 'FetchSandbox' },
 		inputs: [NodeConnectionTypes.Main],
 		outputs: [NodeConnectionTypes.Main],
@@ -60,6 +60,8 @@ export class FetchSandbox implements INodeType {
 						description: 'Plan a valid submission and duplicate delivery using configured effects' },
 					{ name: 'Plan My Workflow', value: 'planWorkflowReplay', action: 'Plan my workflow' },
 					{ name: 'Prepare Saved Rerun', value: 'prepareWorkflowReplay', action: 'Prepare saved rerun' },
+					{ name: 'Run Saved Check', value: 'runSavedReplay', action: 'Run saved check',
+						description: 'Run an approved duplicate-delivery check and return its evidence' },
 				],
 				default: 'planDefaultReplay',
 			},
@@ -77,7 +79,7 @@ export class FetchSandbox implements INodeType {
 				displayName: 'Test Workflow', name: 'workflowId', type: 'workflowSelector',
 				default: { __rl: true, mode: 'id', value: '' }, required: true,
 				description: 'Select a disposable test workflow or enter its ID. For Connect, first prepare the test connection.',
-				displayOptions: { show: { operation: ['checkWorkflow', 'connectWorkflow', 'planDefaultReplay', 'planWorkflowReplay', 'prepareWorkflowReplay'] } },
+				displayOptions: { show: { operation: ['checkWorkflow', 'connectWorkflow', 'planDefaultReplay', 'planWorkflowReplay', 'prepareWorkflowReplay', 'runSavedReplay'] } },
 			},
 			{
 				displayName: 'Only select a disposable test workflow.',
@@ -105,7 +107,7 @@ export class FetchSandbox implements INodeType {
 			{
 				displayName: 'Reviewed Contract Version', name: 'reviewedVersion', type: 'string', default: '',
 				required: true, noDataExpression: true,
-				displayOptions: { show: { operation: ['configureReplay'] } },
+				displayOptions: { show: { operation: ['configureReplay', 'runSavedReplay'] } },
 			},
 		],
 	};
@@ -123,8 +125,9 @@ export class FetchSandbox implements INodeType {
 			if (items.length !== 1) throw new NodeOperationError(node, 'Pass one configured workflow, contract, or job to this operation');
 			const invariant = operation === 'planWorkflowReplay'
 				? this.getNodeParameter('invariant', 0) as string : '';
-			const reviewedVersion = operation === 'configureReplay' ? this.getNodeParameter('reviewedVersion', 0) as string : '';
-			const selectedWorkflow = ['checkWorkflow', 'connectWorkflow', 'planDefaultReplay', 'planWorkflowReplay', 'prepareWorkflowReplay'].includes(operation);
+			const reviewedVersion = ['configureReplay', 'runSavedReplay'].includes(operation)
+				? this.getNodeParameter('reviewedVersion', 0) as string : '';
+			const selectedWorkflow = ['checkWorkflow', 'connectWorkflow', 'planDefaultReplay', 'planWorkflowReplay', 'prepareWorkflowReplay', 'runSavedReplay'].includes(operation);
 			let input = items[0].json;
 			if (selectedWorkflow) {
 				const selection = this.getNodeParameter('workflowId', 0);

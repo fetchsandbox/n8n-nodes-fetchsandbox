@@ -169,7 +169,11 @@ export async function runReplayOperation(
 		if (operation === 'checkWorkflow') return request('GET', path);
 		if (operation === 'prepareWorkflowReplay') return request('POST', path + '/prepare');
 		const session = identity(input.session_id, /^vs_[a-f0-9]{12}$/, 'prepared test session');
-		return request('PUT', path, { session_id: session, webhook_replay: connectionBinding(input, workflow) });
+		return request('PUT', path, {
+			session_id: session,
+			webhook_replay: connectionBinding(input, workflow),
+			...(input.managed_zendesk_twin === true ? { managed_zendesk_twin: true } : {}),
+		});
 	}
 	if (operation === 'readReplayJob') {
 		const job = identity(input.job_id, /^[a-f0-9]{32}$/, 'job ID');

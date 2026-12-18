@@ -38,6 +38,16 @@ function transport(responses, calls) {
   };
 }
 
+test('only enables the managed Zendesk binding with an explicit connection opt-in', async () => {
+  for (const optIn of [true, false, undefined]) {
+    const calls = [];
+    await runReplayOperation('connectWorkflow', {
+      ...savedWorkflow, session_id: savedSession, webhook_replay: {}, managed_zendesk_twin: optIn,
+    }, '', '', transport([{ status: 'registered' }], calls));
+    assert.equal(calls[0].body.managed_zendesk_twin, optIn === true ? true : undefined);
+  }
+});
+
 test('Run Saved Check emits independently observed counts and hides internal job IDs', async () => {
   for (const [status, actual, score] of [['held', 1, 1], ['violated', 2, 0]]) {
     const calls = [];

@@ -131,7 +131,7 @@ export async function runReplayOperation(
 		if (configured.contract_digest !== digest || configured.session_id !== session) {
 			throw new RehearsalError('The configured rehearsal differs from the reviewed check');
 		}
-		if (!Array.isArray(configured.required_checks) || !configured.required_checks.includes('duplicate_delivery')) {
+		if (!Array.isArray(configured.required_checks) || !configured.required_checks.some((check: unknown) => check === 'duplicate_delivery')) {
 			throw new RehearsalError('Select an approved contract that includes a duplicate-delivery check');
 		}
 		const exact = { session_id: session, run_id: run };

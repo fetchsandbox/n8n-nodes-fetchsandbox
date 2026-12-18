@@ -18,7 +18,7 @@ const configuredSaved = {
   session_id: savedSession, run_id, contract_digest, required_checks: ['baseline', 'duplicate_delivery'],
 };
 const receiptPath = '/runs/123a?flow=' + run_id;
-const savedJob = { status: 'done', result: { receipt_url: receiptPath } };
+const savedJob = { status: 'done', receipt_url: receiptPath };
 const savedSnapshot = (status, actual) => ({
   sandbox_id: '123a',
   flow_run_id: run_id,

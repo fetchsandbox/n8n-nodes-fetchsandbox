@@ -154,7 +154,7 @@ export async function runReplayOperation(
 			job = await request('GET', 'jobs/' + jobId);
 		}
 		if (job.status !== 'done') throw new RehearsalError('The saved rehearsal ended without a completed job');
-		const result = record(job.result);
+		const result = job.result === undefined ? job : record(job.result);
 		const receipt = identity(result.receipt_url,
 			/^(?:https:\/\/fetchsandbox\.com)?\/runs\/[a-f0-9]+\?flow=vr_[a-f0-9]{32}$/, 'durable FetchSandbox receipt');
 		const url = new URL(receipt, origin);

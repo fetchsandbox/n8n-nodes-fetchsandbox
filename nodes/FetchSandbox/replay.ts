@@ -149,7 +149,7 @@ export async function runReplayOperation(
 			try {
 				await sleep(jobPollIntervalMs, signal);
 			} catch {
-				throw new RehearsalError('The FetchSandbox operation was cancelled');
+				throw new NodeOperationError(node, 'The FetchSandbox operation was cancelled');
 			}
 			job = await request('GET', 'jobs/' + jobId);
 		}

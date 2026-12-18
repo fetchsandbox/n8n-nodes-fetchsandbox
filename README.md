@@ -34,7 +34,7 @@ can access. From the n8n user's data directory, install the package in the
 ```sh
 mkdir -p ~/.n8n/nodes
 cd ~/.n8n/nodes
-npm install /absolute/path/to/n8n-nodes-fetchsandbox-0.1.6.tgz
+npm install /absolute/path/to/n8n-nodes-fetchsandbox-0.1.7.tgz
 ```
 
 Restart n8n. Add a **Manual Trigger**, search for **FetchSandbox**, and select
@@ -168,3 +168,9 @@ Reconnect, then describe one rule and review the proposed check:
 
 These scenarios use the connected HubSpot twin. Slack and other configured
 effects are checked separately against the selected workflow's binding.
+
+### Run a saved check from Evaluations
+
+After connecting a disposable workflow and approving its duplicate-delivery contract, add **Test Workflow → Run Saved Check** after n8n's Evaluation Trigger. Select the test workflow and enter the approved contract version once. The operation runs the saved input and rule, manages the rehearsal job internally, and returns the receipt URL, duplicate rule status, and measured provider counts. Connect its output to **Set Outputs** and use `score` in **Set Metrics** for measured cases. A score of `1` means the rule held, and `0` means it was violated. A setup failure or unmeasured check has no business score.
+
+The disposable webhook and its observation route must support the isolated run's twin binding. For the managed Zendesk test workflow, the Connect input opts in with `managed_zendesk_twin: true` and declares one Zendesk ticket effect. Both webhook branches validate the per-run binding before accessing state. The backend owns the Zendesk twin key. n8n keeps only the FetchSandbox account credential and forwards the run's short-lived verifier headers.

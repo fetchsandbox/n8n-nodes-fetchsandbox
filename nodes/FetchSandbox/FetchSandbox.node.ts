@@ -56,7 +56,7 @@ export class FetchSandbox implements INodeType {
 				options: [
 					{ name: 'Check Connection', value: 'checkWorkflow', action: 'Check test workflow connection' },
 					{ name: 'Connect', value: 'connectWorkflow', action: 'Connect test workflow' },
-					{ name: 'Inspect Workflow', value: 'inspectWorkflow', action: 'Inspect workflow',
+					{ name: 'Inspect', value: 'inspectWorkflow', action: 'Inspect workflow',
 						description: 'Inspect a published workflow export and suggest checks without running the workflow' },
 					{ name: 'Plan Default Checks', value: 'planDefaultReplay', action: 'Plan default checks',
 						description: 'Plan a valid submission and duplicate delivery using configured effects' },

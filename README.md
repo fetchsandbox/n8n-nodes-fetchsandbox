@@ -53,7 +53,7 @@ and rolls out. The configurable workflow checks were qualified on self-hosted n8
 
 ## Rehearse a configurable workflow
 
-Before setting up a connection, choose **Test Workflow → Inspect Workflow**.
+Before setting up a connection, choose **Test Workflow → Inspect**.
 Select the workflow and pass its published n8n export as `n8n_workflow` on the
 incoming item. The export must include its ID, active status, nodes, and
 connections. This operation reads the export inside n8n. It needs no

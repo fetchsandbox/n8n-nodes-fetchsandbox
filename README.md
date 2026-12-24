@@ -53,6 +53,21 @@ and rolls out. The configurable workflow checks were qualified on self-hosted n8
 
 ## Rehearse a configurable workflow
 
+Before setting up a connection, choose **Test Workflow → Inspect**.
+Select the workflow and pass its published n8n export as `n8n_workflow` on the
+incoming item. The export must include its ID, active status, nodes, and
+connections. This operation reads the export inside n8n. It needs no
+FetchSandbox credential or provider access.
+
+Inspection follows the selected POST webhook's main connections. It recognizes
+HubSpot deal creation and Slack message posting, proposes a valid submission
+and duplicate delivery, and flags the HubSpot lost-response scenario for fault
+capability review. It lists unsupported reachable operations separately. A
+proposed effect still needs the test twin binding, independent read-back and
+approval of its expected counts. Inspection does not execute the workflow or
+infer the request identity from business data.
+
+
 Use **Check Connection** to see the effect IDs this workflow can verify. In
 **Plan Default Checks**, choose **All Configured Effects** or **One Configured
 Effect** and enter its ID. FetchSandbox proposes a baseline and a duplicate
@@ -171,6 +186,19 @@ effects are checked separately against the selected workflow's binding.
 
 ### Run a saved check from Evaluations
 
-After connecting a disposable workflow and approving its duplicate-delivery contract, add **Test Workflow → Run Saved Check** after n8n's Evaluation Trigger. Select the test workflow and enter the approved contract version once. The operation runs the saved input and rule, manages the rehearsal job internally, and returns the receipt URL, duplicate rule status, and measured provider counts. Connect its output to **Set Outputs** and use `score` in **Set Metrics** for measured cases. A score of `1` means the rule held, and `0` means it was violated. A setup failure or unmeasured check has no business score.
+After connecting a disposable workflow and approving its contract, add
+**Test Workflow → Run Saved Check** after n8n's Evaluation Trigger. Select the
+test workflow and enter the approved contract version once. The operation
+runs the saved input and approved scenarios in one rehearsal, manages the job
+internally, and returns the receipt URL, `scenarios`, and `suite_status`.
+Map those fields through **Set Outputs**. The suite passes if every approved
+scenario held, fails if a scenario was violated, and otherwise could not be
+verified. This result covers the approved scenario list.
+
+For workflows already using a duplicate-delivery metric, the `score` and
+`rule_status` fields still describe that specific check. Use `score` in
+**Set Metrics** for measured duplicate-delivery cases. A score of `1` means
+that rule held. A score of `0` means it was violated. A setup failure or
+unmeasured duplicate check has no numeric score.
 
 The disposable webhook and its observation route must support the isolated run's twin binding. For the managed Zendesk test workflow, the Connect input opts in with `managed_zendesk_twin: true` and declares one Zendesk ticket effect. Both webhook branches validate the per-run binding before accessing state. The backend owns the Zendesk twin key. n8n keeps only the FetchSandbox account credential and forwards the run's short-lived verifier headers.

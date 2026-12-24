@@ -24,7 +24,9 @@ const savedSnapshot = (status, actual) => ({
   flow_run_id: run_id,
   workflow_result: { receipt_verification: {
     scope: 'application_workflow_v1',
-    checks: [{ id: 'duplicate_delivery', status, provider_counts: [
+    checks: [{ id: 'baseline', status: 'held', provider_counts: [
+      { provider: 'zendesk', collection: 'tickets', expected: 1, actual: 1 },
+    ] }, { id: 'duplicate_delivery', status, provider_counts: [
       { provider: 'zendesk', collection: 'tickets', expected: 1, actual },
     ] }],
   } },
@@ -66,6 +68,11 @@ test('Run Saved Check emits independently observed counts and hides internal job
     assert.deepEqual(result[0][0].json, {
       receipt_url: 'https://fetchsandbox.com' + receiptPath,
       rule_status: score ? 'passed' : 'failed', score,
+      suite_status: score ? 'passed' : 'failed',
+      scenarios: [
+        { id: 'baseline', status: 'held', effects: [{ provider: 'zendesk', collection: 'tickets', expected: 1, actual: 1 }] },
+        { id: 'duplicate_delivery', status, effects: [{ provider: 'zendesk', collection: 'tickets', expected: 1, actual }] },
+      ],
       expected_count: 1, observed_count: actual,
       effects: [{ provider: 'zendesk', collection: 'tickets', expected: 1, actual }],
     });
@@ -281,4 +288,89 @@ test('does not retry uncertain requests or surface transport secrets', async () 
     message: 'Could not read this FetchSandbox job. Check the connection and read the same job again.',
   });
   assert.equal(calls, 1);
+});
+
+test('Inspect Workflow finds reachable lead effects and proposes checks without provider calls', async () => {
+  const edges = (...names) => ({ main: names.map((name) => [{ node: name, type: 'main', index: 0 }]) });
+  const workflow = {
+    id: 'lead-intake', active: true,
+    nodes: [
+      { name: 'Intake', type: 'n8n-nodes-base.webhook', parameters: { httpMethod: 'POST', path: 'lead' } },
+      { name: 'Validate', type: 'n8n-nodes-base.if', parameters: {} },
+      { name: 'Create deal', type: 'n8n-nodes-base.hubspot', parameters: { resource: 'deal', operation: 'create' } },
+      { name: 'Send alert', type: 'n8n-nodes-base.slack', typeVersion: 2.3, parameters: { text: 'private fixture text' } },
+      { name: 'Custom action', type: 'n8n-nodes-base.code', parameters: { jsCode: 'private code' } },
+      { name: 'Disabled alert', type: 'n8n-nodes-base.slack', disabled: true, parameters: { resource: 'message', operation: 'post' } },
+      { name: 'Other branch', type: 'n8n-nodes-base.hubspot', parameters: { resource: 'deal', operation: 'create' } },
+    ],
+    connections: {
+      Intake: edges('Validate'), Validate: edges('Create deal', 'Custom action'),
+      'Create deal': edges('Send alert'), 'Custom action': edges('Disabled alert'),
+    },
+  };
+  const calls = [];
+  const [items] = await new FetchSandbox().execute.call({
+    getNodeParameter: (name) => ({ operation: 'inspectWorkflow', workflowId: { value: 'lead-intake' } })[name],
+    getNode: () => node,
+    getInputData: () => [{ json: { workflow_id: 'untrusted', n8n_workflow: workflow } }],
+    getExecutionCancelSignal: () => undefined,
+    helpers: { httpRequestWithAuthentication: (_, request) => transport([], calls)(request) },
+  });
+  const [item] = items;
+  assert.deepEqual(calls, []);
+  assert.equal(item.json.trigger_path, '/webhook/lead');
+  assert.deepEqual(item.json.effects.map(({ node, provider, status }) => [node, provider, status]), [
+    ['Create deal', 'hubspot', 'needs_twin_binding_and_readback'],
+    ['Send alert', 'slack', 'needs_twin_binding_and_readback'],
+  ]);
+  assert.deepEqual(item.json.scenarios.map(({ id, status }) => [id, status]), [
+    ['baseline', 'needs_review'], ['duplicate_delivery', 'needs_review'],
+    ['provider_response_lost', 'needs_fault_capability_check'],
+  ]);
+  assert.deepEqual(item.json.unmeasured_nodes, [
+    { node: 'Custom action', reason: 'operation_not_supported_for_discovery' },
+  ]);
+  assert.doesNotMatch(JSON.stringify(item.json), /private/);
+  await assert.rejects(runReplayOperation('inspectWorkflow', {
+    workflow_id: 'different', n8n_workflow: workflow,
+  }, '', '', transport([], calls)), /selected test workflow/);
+});
+
+test('Run Saved Check exposes the approved suite and preserves unmeasured scenarios', async () => {
+  const calls = [];
+  const snapshot = savedSnapshot('held', 1);
+  snapshot.workflow_result.receipt_verification.checks.push({ id: 'lost_reply', status: 'unmeasured', blocker_category: 'missing_evidence' });
+  const config = { ...configuredSaved, required_checks: [...configuredSaved.required_checks, 'lost_reply'] };
+  const responses = [{ session_id: savedSession }, config, { ready: true }, { job_id }, savedJob, snapshot];
+  const result = await runReplayOperation('runSavedReplay', savedWorkflow, '', contract_digest, transport(responses, calls));
+  assert.equal(calls.filter(({ body }) => body?.execute).length, 1);
+  assert.equal(result.rule_status, 'passed');
+  assert.equal(result.suite_status, 'could_not_verify');
+  assert.deepEqual(result.scenarios.at(-1), { id: 'lost_reply', status: 'unmeasured', effects: [], blocker: 'missing_evidence' });
+
+  await assert.rejects(runReplayOperation('runSavedReplay', savedWorkflow, '', contract_digest, transport([
+    { session_id: savedSession }, config, { ready: true }, { job_id }, savedJob, savedSnapshot('held', 1),
+  ], [])), /exactly the approved scenarios/);
+});
+
+test('Run Saved Check accepts an approved suite without duplicate delivery and returns each provider count', async () => {
+  const snapshot = savedSnapshot('held', 1);
+  snapshot.workflow_result.receipt_verification.checks = [
+    { id: 'baseline', status: 'held', provider_counts: [
+      { provider: 'hubspot', collection: 'deals', expected: 1, actual: 1 },
+      { provider: 'slack', collection: 'messages', expected: 1, actual: 1 },
+    ] },
+    { id: 'lost_reply', status: 'violated', provider_counts: [
+      { provider: 'hubspot', collection: 'deals', expected: 1, actual: 1 },
+      { provider: 'slack', collection: 'messages', expected: 1, actual: 2 },
+    ] },
+  ];
+  const config = { ...configuredSaved, required_checks: ['baseline', 'lost_reply'] };
+  const result = await runReplayOperation('runSavedReplay', savedWorkflow, '', contract_digest, transport([
+    { session_id: savedSession }, config, { ready: true }, { job_id }, savedJob, snapshot,
+  ], []));
+  assert.equal(result.suite_status, 'failed');
+  assert.equal(result.rule_status, 'failed');
+  assert.equal(result.scenarios[1].effects[1].actual, 2);
+  assert.equal('score' in result, false);
 });

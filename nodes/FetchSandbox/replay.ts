@@ -1,5 +1,6 @@
 import { NodeOperationError, sleep, type IDataObject, type IHttpRequestOptions, type INode } from 'n8n-workflow';
 import { RehearsalError } from './rehearsal';
+import { inspectWorkflow, publishedWebhook } from './workflowDiscovery';
 
 const origin = 'https://fetchsandbox.com';
 const api = origin + '/api/';
@@ -20,25 +21,9 @@ function identity(value: unknown, pattern: RegExp, label: string): string {
 	return value;
 }
 
-function savedCheckOutput(snapshot: IDataObject, receiptUrl: string, runId: string, sandboxId: string): IDataObject {
-	const receipt = record(record(snapshot.workflow_result).receipt_verification);
-	if (snapshot.flow_run_id !== runId || snapshot.sandbox_id !== sandboxId ||
-		receipt.scope !== 'application_workflow_v1' || !Array.isArray(receipt.checks)) {
-		throw new RehearsalError('The receipt does not match this rehearsal');
-	}
-	const matches = receipt.checks.map(record).filter((check) => check.id === 'duplicate_delivery');
-	if (matches.length !== 1) {
-		throw new RehearsalError('The saved receipt has no unique duplicate-delivery check');
-	}
-	const check = matches[0];
-	if (check.status === 'unmeasured') {
-		return { receipt_url: receiptUrl, rule_status: 'could_not_verify' };
-	}
-	if (!['held', 'violated'].includes(String(check.status)) || !Array.isArray(check.provider_counts)) {
-		throw new RehearsalError('The saved receipt has no measured outcome for this check');
-	}
-	const effects = check.provider_counts.map(record).map((count) => {
-		const { provider, collection, expected, actual } = count;
+function providerCounts(check: IDataObject) {
+	if (!Array.isArray(check.provider_counts)) return [];
+	return check.provider_counts.map(record).map(({ provider, collection, expected, actual }) => {
 		if (typeof provider !== 'string' || typeof collection !== 'string' ||
 			typeof expected !== 'number' || !Number.isSafeInteger(expected) || expected < 0 ||
 			typeof actual !== 'number' || !Number.isSafeInteger(actual) || actual < 0) {
@@ -46,13 +31,48 @@ function savedCheckOutput(snapshot: IDataObject, receiptUrl: string, runId: stri
 		}
 		return { provider, collection, expected, actual };
 	});
-	if (!effects.length || (check.status === 'held' && effects.some(({ expected, actual }) => expected !== actual))) {
-		throw new RehearsalError('The saved receipt does not establish the provider counts for this check');
+}
+
+function savedCheckOutput(
+	snapshot: IDataObject, receiptUrl: string, runId: string, sandboxId: string, requiredChecks: string[],
+): IDataObject {
+	const receipt = record(record(snapshot.workflow_result).receipt_verification);
+	if (snapshot.flow_run_id !== runId || snapshot.sandbox_id !== sandboxId ||
+		receipt.scope !== 'application_workflow_v1' || !Array.isArray(receipt.checks)) {
+		throw new RehearsalError('The receipt does not match this rehearsal');
 	}
+	const checks = receipt.checks.map(record);
+	if (checks.length !== requiredChecks.length ||
+		requiredChecks.some((id) => checks.filter((check) => check.id === id).length !== 1)) {
+		throw new RehearsalError('The saved receipt does not contain exactly the approved scenarios');
+	}
+	const scenarios = checks.map((check) => {
+		if (!['held', 'violated', 'unmeasured'].includes(String(check.status))) {
+			throw new RehearsalError('The saved receipt has an invalid scenario status');
+		}
+		const effects = check.status === 'unmeasured' ? [] : providerCounts(check);
+		if (check.status === 'held' && effects.some(({ expected, actual }) => expected !== actual)) {
+			throw new RehearsalError('The saved receipt does not establish the provider counts for this check');
+		}
+		const blocker = check.status === 'unmeasured' && typeof check.blocker_category === 'string' &&
+			/^[a-z_]{1,80}$/.test(check.blocker_category) ? check.blocker_category : undefined;
+		return { id: String(check.id), status: String(check.status), effects, ...(blocker ? { blocker } : {}) };
+	});
+	const suiteStatus = scenarios.some(({ status }) => status === 'violated') ? 'failed'
+		: scenarios.some(({ status }) => status === 'unmeasured') ? 'could_not_verify'
+			: 'passed';
+	const summary = { receipt_url: receiptUrl, scenarios, suite_status: suiteStatus };
+	const duplicate = scenarios.find(({ id }) => id === 'duplicate_delivery');
+	if (!duplicate) return { ...summary, rule_status: suiteStatus };
+	if (duplicate.status === 'unmeasured') return { ...summary, rule_status: 'could_not_verify' };
+	const { effects } = duplicate;
+	if (!effects.length) throw new RehearsalError('The saved receipt does not establish the provider counts for this check');
+
+	// Preserve the existing duplicate-delivery metric for workflows already using it.
 	return {
-		receipt_url: receiptUrl,
-		rule_status: check.status === 'held' ? 'passed' : 'failed',
-		score: check.status === 'held' ? 1 : 0,
+		...summary,
+		rule_status: duplicate.status === 'held' ? 'passed' : 'failed',
+		score: duplicate.status === 'held' ? 1 : 0,
 		effects,
 		...(effects.length === 1 ? { expected_count: effects[0].expected, observed_count: effects[0].actual } : {}),
 	};
@@ -61,19 +81,7 @@ function savedCheckOutput(snapshot: IDataObject, receiptUrl: string, runId: stri
 function connectionBinding(input: IDataObject, workflowId: string): IDataObject {
 	const binding = record(input.webhook_replay);
 	if (input.n8n_workflow === undefined) return binding;
-	const workflow = record(input.n8n_workflow);
-	if (workflow.id !== workflowId || workflow.active !== true || !Array.isArray(workflow.nodes)) {
-		throw new RehearsalError('Use the published version of the selected test workflow');
-	}
-	const triggers = workflow.nodes.map(record).filter((node) => {
-		if (node.type !== 'n8n-nodes-base.webhook' || node.disabled === true) return false;
-		const parameters = record(node.parameters);
-		return parameters.httpMethod === 'POST' && parameters.multipleMethods !== true;
-	});
-	if (triggers.length !== 1) throw new RehearsalError('Select a test workflow with one enabled POST Webhook trigger');
-	const triggerPath = identity(record(triggers[0].parameters).path,
-		/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/, 'literal test webhook path');
-	const discovered = '/webhook/' + triggerPath;
+	const { triggerPath: discovered } = publishedWebhook(input.n8n_workflow, workflowId);
 	if (binding.trigger_path !== undefined && binding.trigger_path !== discovered) {
 		throw new RehearsalError('The prepared test route differs from the selected published workflow');
 	}
@@ -119,6 +127,10 @@ export async function runReplayOperation(
 		}
 		return record(response.body);
 	};
+	if (operation === 'inspectWorkflow') {
+		const workflow = identity(input.workflow_id, /^[a-zA-Z0-9_-]{1,100}$/, 'selected n8n workflow');
+		return inspectWorkflow(input.n8n_workflow, workflow);
+	}
 	if (operation === 'runSavedReplay') {
 		const workflow = identity(input.workflow_id, /^[a-zA-Z0-9_-]{1,100}$/, 'selected n8n workflow');
 		const digest = identity(reviewedVersion, /^[a-f0-9]{64}$/, 'reviewed contract digest');
@@ -131,9 +143,13 @@ export async function runReplayOperation(
 		if (configured.contract_digest !== digest || configured.session_id !== session) {
 			throw new RehearsalError('The configured rehearsal differs from the reviewed check');
 		}
-		if (!Array.isArray(configured.required_checks) || !configured.required_checks.some((check: unknown) => check === 'duplicate_delivery')) {
-			throw new RehearsalError('Select an approved contract that includes a duplicate-delivery check');
+		const requiredChecks = configured.required_checks;
+		if (!Array.isArray(requiredChecks) || !requiredChecks.length ||
+			requiredChecks.some((id) => typeof id !== 'string' || !id) ||
+			new Set(requiredChecks).size !== requiredChecks.length) {
+			throw new RehearsalError('The approved contract has no valid scenario list');
 		}
+
 		const exact = { session_id: session, run_id: run };
 		const readiness = await request('POST', 'validate_integration', { ...exact, preflight: true });
 		if (readiness.ready !== true) {
@@ -161,7 +177,7 @@ export async function runReplayOperation(
 		if (url.searchParams.get('flow') !== run) throw new RehearsalError('The receipt does not match this rehearsal');
 		const sandbox = url.pathname.split('/')[2];
 		const snapshot = await request('GET', 'snapshots/' + sandbox + '/' + run + '?summary=true', undefined, true);
-		return savedCheckOutput(snapshot, url.href, run, sandbox);
+		return savedCheckOutput(snapshot, url.href, run, sandbox, requiredChecks as string[]);
 	}
 	if (operation === 'checkWorkflow' || operation === 'connectWorkflow' || operation === 'prepareWorkflowReplay') {
 		const workflow = identity(input.workflow_id, /^[a-zA-Z0-9_-]{1,100}$/, 'selected n8n workflow');

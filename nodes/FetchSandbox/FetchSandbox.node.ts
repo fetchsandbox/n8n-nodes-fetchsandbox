@@ -23,7 +23,7 @@ export class FetchSandbox implements INodeType {
 		defaults: { name: 'FetchSandbox' },
 		inputs: [NodeConnectionTypes.Main],
 		outputs: [NodeConnectionTypes.Main],
-		credentials: [{ name: 'fetchSandboxApi', required: true, displayOptions: { hide: { operation: ['runLeadIntake'] } } }],
+		credentials: [{ name: 'fetchSandboxApi', required: true, displayOptions: { hide: { operation: ['runLeadIntake', 'inspectWorkflow'] } } }],
 		properties: [
 			{
 				displayName: 'Resource', name: 'resource', type: 'options', noDataExpression: true,
@@ -56,12 +56,14 @@ export class FetchSandbox implements INodeType {
 				options: [
 					{ name: 'Check Connection', value: 'checkWorkflow', action: 'Check test workflow connection' },
 					{ name: 'Connect', value: 'connectWorkflow', action: 'Connect test workflow' },
+					{ name: 'Inspect Workflow', value: 'inspectWorkflow', action: 'Inspect workflow',
+						description: 'Inspect a published workflow export and suggest checks without running the workflow' },
 					{ name: 'Plan Default Checks', value: 'planDefaultReplay', action: 'Plan default checks',
 						description: 'Plan a valid submission and duplicate delivery using configured effects' },
 					{ name: 'Plan My Workflow', value: 'planWorkflowReplay', action: 'Plan my workflow' },
 					{ name: 'Prepare Saved Rerun', value: 'prepareWorkflowReplay', action: 'Prepare saved rerun' },
 					{ name: 'Run Saved Check', value: 'runSavedReplay', action: 'Run saved check',
-						description: 'Run an approved duplicate-delivery check and return its evidence' },
+						description: 'Run approved scenarios and return evidence for each scenario' },
 				],
 				default: 'planDefaultReplay',
 			},
@@ -79,7 +81,7 @@ export class FetchSandbox implements INodeType {
 				displayName: 'Test Workflow', name: 'workflowId', type: 'workflowSelector',
 				default: { __rl: true, mode: 'id', value: '' }, required: true,
 				description: 'Select a disposable test workflow or enter its ID. For Connect, first prepare the test connection.',
-				displayOptions: { show: { operation: ['checkWorkflow', 'connectWorkflow', 'planDefaultReplay', 'planWorkflowReplay', 'prepareWorkflowReplay', 'runSavedReplay'] } },
+				displayOptions: { show: { operation: ['checkWorkflow', 'connectWorkflow', 'inspectWorkflow', 'planDefaultReplay', 'planWorkflowReplay', 'prepareWorkflowReplay', 'runSavedReplay'] } },
 			},
 			{
 				displayName: 'Only select a disposable test workflow.',
@@ -127,14 +129,14 @@ export class FetchSandbox implements INodeType {
 				? this.getNodeParameter('invariant', 0) as string : '';
 			const reviewedVersion = ['configureReplay', 'runSavedReplay'].includes(operation)
 				? this.getNodeParameter('reviewedVersion', 0) as string : '';
-			const selectedWorkflow = ['checkWorkflow', 'connectWorkflow', 'planDefaultReplay', 'planWorkflowReplay', 'prepareWorkflowReplay', 'runSavedReplay'].includes(operation);
+			const selectedWorkflow = ['checkWorkflow', 'connectWorkflow', 'inspectWorkflow', 'planDefaultReplay', 'planWorkflowReplay', 'prepareWorkflowReplay', 'runSavedReplay'].includes(operation);
 			let input = items[0].json;
 			if (selectedWorkflow) {
 				const selection = this.getNodeParameter('workflowId', 0);
 				// The editor saves workflow selectors as locator objects. Imported workflows can use a plain ID.
 				const workflowId = selection && typeof selection === 'object' && 'value' in selection
 					? selection.value : selection;
-				input = { ...(operation === 'connectWorkflow' ? input : {}), workflow_id: workflowId };
+				input = { ...(['connectWorkflow', 'inspectWorkflow'].includes(operation) ? input : {}), workflow_id: workflowId };
 			}
 			if (operation === 'planDefaultReplay' && this.getNodeParameter('rehearsalScope', 0) === 'effect') {
 				input.effect_id = this.getNodeParameter('effectId', 0);
